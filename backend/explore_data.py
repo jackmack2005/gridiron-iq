@@ -1,71 +1,34 @@
+from app.services.nfl_data import (
+    load_player_stats,
+    get_player_stats
+)
 
-import nflreadpy as nfl
-import polars as pl
-
-# Configuration
 SEASON = 2025
-PLAYER_NAME = "Jaxon Smith-Njigba"
+PLAYER_NAME = "Jahmyr Gibbs"
 
-# Load weekly NFL player statistics
-print(f"Loading NFL player statistics for {SEASON}...")
+# Load the dataset
+print(f"Loading NFL statistics for {SEASON}...")
 
-stats = nfl.load_player_stats(SEASON)
+stats = load_player_stats(SEASON)
 
-print(f"Successfully loaded {stats.height:,} records.")
-print(f"Available columns: {stats.width}")
+print(f"Loaded {stats.height:,} records.")
 
-# Calculate half-PPR fantasy points
-stats = stats.with_columns(
-    (
-        pl.col("fantasy_points")
-        + (pl.col("receptions").fill_null(0) * 0.5)
-    ).alias("fantasy_points_half_ppr")
-)
+# Retrieve individual player statistics
+player = get_player_stats(stats, PLAYER_NAME)
 
-# Filter for selected player and regular season
-player_stats = stats.filter(
-    (pl.col("player_display_name") == PLAYER_NAME)
-    & (pl.col("season_type") == "REG")
-)
-
-# Select relevant fantasy football statistics
-player_stats = player_stats.select([
-    "player_display_name",
-    "week",
-    "opponent_team",
-    "carries",
-    "rushing_yards",
-    "rushing_tds",
-    "receptions",
-    "receiving_yards",
-    "receiving_tds",
-    "fantasy_points",
-    "fantasy_points_half_ppr",
-    "fantasy_points_ppr"
-])
-
-# Sort by week
-player_stats = player_stats.sort("week")
-
-# Display all selected rows and columns
-pl.Config.set_tbl_rows(30)
-pl.Config.set_tbl_cols(-1)
-
-print(f"\nWeekly statistics for {PLAYER_NAME}:")
-print(player_stats)
-
-# Calculate total and average fantasy points
-total_points = player_stats["fantasy_points_half_ppr"].sum()
-average_points = player_stats["fantasy_points_half_ppr"].mean()
-
-# Display player summary
-print("\n--- Player Summary ---")
-print(f"Player: {PLAYER_NAME}")
-print(f"Season: {SEASON}")
-print(f"Weekly records: {player_stats.height}")
-print(f"Total Half-PPR Points: {total_points:.2f}")
-
-if average_points is not None:
-    print(f"Average Half-PPR Points: {average_points:.2f}")
+if player.is_empty():
+    print(f"No statistics found for {PLAYER_NAME}.")
 else:
-    print("No player statistics found.")
+    print(
+        player.select([
+            "player_display_name",
+            "week",
+            "opponent_team",
+            "rushing_yards",
+            "receiving_yards",
+            "receptions",
+            "fantasy_points_ppr"
+        ])
+    )
+
+    print(f"\nWeekly records: {player.height}")
