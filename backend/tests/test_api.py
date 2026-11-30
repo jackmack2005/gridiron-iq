@@ -120,3 +120,55 @@ def test_json_response_content_type():
     assert "application/json" in (
         response.headers["content-type"]
     )
+    
+def test_cache_statistics_endpoint():
+
+    response = client.get("/api/v1/cache/stats")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert set(data) == {
+        "raw_data",
+        "scored_data",
+        "analytics"
+    }
+
+
+def test_cache_statistics_schema():
+
+    response = client.get("/api/v1/cache/stats")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    required_fields = {
+        "hits",
+        "misses",
+        "evictions",
+        "size",
+        "max_size",
+        "hit_rate"
+    }
+
+    for cache_stats in data.values():
+
+        assert set(cache_stats) == required_fields
+
+        assert cache_stats["size"] <= (
+            cache_stats["max_size"]
+        )
+
+        assert 0 <= cache_stats["hit_rate"] <= 100
+
+
+def test_shared_analytics_service():
+
+    from app.api.dependencies import get_analytics_service
+
+    first = get_analytics_service()
+    second = get_analytics_service()
+
+    assert first is second

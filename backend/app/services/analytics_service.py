@@ -1,3 +1,8 @@
+from threading import RLock
+
+from datetime import date
+
+from app.core.cache import TTLCache
 
 from collections.abc import Callable
 
@@ -27,6 +32,31 @@ SCORING_SETTINGS = {
     ScoringFormat.FULL_PPR: FULL_PPR
 }
 
+HISTORICAL_CACHE_TTL = 24 * 60 * 60
+CURRENT_SEASON_CACHE_TTL = 15 * 60
+
+RAW_CACHE_SIZE = 4
+SCORED_CACHE_SIZE = 8
+ANALYTICS_CACHE_SIZE = 12
+
+
+def get_cache_ttl(season: int) -> int:
+    """
+    Determine how long a season's data should be cached.
+    """
+
+    today = date.today()
+
+    current_season = (
+        today.year
+        if today.month >= 9
+        else today.year - 1
+    )
+
+    if season >= current_season:
+        return CURRENT_SEASON_CACHE_TTL
+
+    return HISTORICAL_CACHE_TTL
 
 class PlayerNotFoundError(Exception):
     """Raised when a requested player does not exist."""
@@ -43,44 +73,105 @@ class AnalyticsService:
         data_loader: Callable[[int], pl.DataFrame] = load_player_stats
     ):
         self.data_loader = data_loader
+        
+        self._raw_cache = TTLCache[
+            int, pl.DataFrame
+        ](max_size=RAW_CACHE_SIZE)
+
+        self._scored_cache = TTLCache[
+            tuple[int, ScoringFormat], pl.DataFrame
+        ](max_size=SCORED_CACHE_SIZE)
+
+        self._analytics_cache = TTLCache[
+            tuple[int, ScoringFormat], pl.DataFrame
+        ](max_size=ANALYTICS_CACHE_SIZE)
+
+        self._cache_lock = RLock()
+        
+    def get_raw_stats(
+        self,
+        season: int
+    ) -> pl.DataFrame:
+        """Retrieve chaced or fresh NFL statistics."""
+        
+        def load_data():
+            
+            try:
+                stats = self.data_loader(season)
+                
+            except Exception as exc:
+                raise SeasonDataUnavailableError(
+                    f"NFL data is unavailable for season {season}."
+                ) from exc
+                
+            if stats.is_empty():
+                raise SeasonDataUnavailableError(
+                    f"No NFL statistics available for season {season}."
+                )
+                
+            return stats
+        
+        with self._cache_lock:
+            
+            return self._raw_cache.get_or_create(
+                key=season,
+                factory=load_data,
+                ttl_seconds=get_cache_ttl(season)
+            ).clone()
 
     def get_scored_stats(
         self,
         season: int,
         scoring_format: ScoringFormat
     ) -> pl.DataFrame:
-        """Retrieve NFL data and calculate fantasy points."""
+        """Retrieve cached or newly calculated fantasy scores."""
 
-        try:
-            stats = self.data_loader(season)
-
-        except Exception as exc:
-            raise SeasonDataUnavailableError(
-                f"NFL data is unavailable for season {season}."
-            ) from exc
-
-        if stats.is_empty():
-            raise SeasonDataUnavailableError(
-                f"No NFL statistics available for season {season}."
+        key = (season, scoring_format)
+        
+        def score_data():
+            
+            stats = self.get_raw_stats(season)
+            
+            settings = SCORING_SETTINGS[scoring_format]
+            
+            return calculate_fantasy_points(
+                stats,
+                settings
             )
-
-        settings = SCORING_SETTINGS[scoring_format]
-
-        return calculate_fantasy_points(stats, settings)
+        
+        with self._cache_lock:
+            
+            return self._scored_cache.get_or_create(
+                key=key,
+                factory=score_data,
+                ttl_seconds=get_cache_ttl(season)
+            ).clone()
 
     def get_analytics(
         self,
         season: int,
         scoring_format: ScoringFormat
     ) -> pl.DataFrame:
-        """Generate player analytics for an NFL season."""
+        """Retrieve cached or newly generated player analytics."""
 
-        stats = self.get_scored_stats(
-            season,
-            scoring_format
-        )
+        key = (season, scoring_format)
+        
+        def generate_analytics():
+            
+            stats = self.get_scored_stats(
+                season,
+                scoring_format
+            )
 
-        return build_player_analytics(stats)
+            return build_player_analytics(stats)
+        
+        with self._cache_lock:
+            
+            return self._analytics_cache.get_or_create(
+                key=key,
+                factory=generate_analytics,
+                ttl_seconds=get_cache_ttl(season)
+            ).clone()
 
     def list_players(
         self,
@@ -264,3 +355,55 @@ class AnalyticsService:
         )
 
         return comparison.to_dicts()
+    
+    
+    def invalidate_season(self, season: int):
+        """Remove cached data for a specific NFL season."""
+
+        with self._cache_lock:
+
+            self._raw_cache.invalidate(season)
+
+            for scoring_format in ScoringFormat:
+
+                key = (season, scoring_format)
+
+                self._scored_cache.invalidate(key)
+                self._analytics_cache.invalidate(key)
+
+
+    def clear_caches(self):
+        """Clear all cached NFL statistics and analytics."""
+
+        with self._cache_lock:
+
+            self._raw_cache.clear()
+            self._scored_cache.clear()
+            self._analytics_cache.clear()
+
+
+    def get_cache_stats(self) -> dict:
+        """Retrieve performance statistics for all caches."""
+
+        from dataclasses import asdict
+
+        with self._cache_lock:
+
+            caches = {
+                "raw_data": self._raw_cache,
+                "scored_data": self._scored_cache,
+                "analytics": self._analytics_cache
+            }
+
+            results = {}
+
+            for name, cache in caches.items():
+
+                stats = cache.stats()
+
+                results[name] = {
+                    **asdict(stats),
+                    "hit_rate": stats.hit_rate
+                }
+
+            return results

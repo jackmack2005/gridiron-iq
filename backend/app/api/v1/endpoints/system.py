@@ -1,8 +1,16 @@
 
 from fastapi import APIRouter
 
-from app.schemas.system import ApplicationInfoResponse
-from app.analytics.player_rankings import SUPPORTED_POSITIONS
+from app.api.dependencies import AnalyticsDependency
+
+from app.analytics.player_rankings import (
+    SUPPORTED_POSITIONS
+)
+
+from app.schemas.system import (
+    ApplicationInfoResponse,
+    CacheStatisticsResponse
+)
 
 
 router = APIRouter(tags=["System"])
@@ -29,4 +37,18 @@ def get_application_info() -> ApplicationInfoResponse:
             "half_ppr",
             "full_ppr"
         ]
+    )
+
+
+@router.get(
+    "/cache/stats",
+    response_model=CacheStatisticsResponse
+)
+def get_cache_statistics(
+    service: AnalyticsDependency
+) -> CacheStatisticsResponse:
+    """Retrieve internal cache performance statistics."""
+
+    return CacheStatisticsResponse(
+        **service.get_cache_stats()
     )

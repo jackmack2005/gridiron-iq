@@ -8,10 +8,6 @@ from app.schemas.analytics import ScoringFormat
 from app.services.analytics_service import AnalyticsService
 
 
-# Determine the NFL season using the calendar year.
-# January through August normally belong to the
-# previous completed or concluding NFL season.
-
 today = date.today()
 
 CURRENT_SEASON = (
@@ -23,10 +19,14 @@ CURRENT_SEASON = (
 DEFAULT_SEASON = CURRENT_SEASON - 1
 
 
-def get_analytics_service() -> AnalyticsService:
-    """Provide the analytics service to API endpoints."""
+# Shared service instance for this application process
+analytics_service = AnalyticsService()
 
-    return AnalyticsService()
+
+def get_analytics_service() -> AnalyticsService:
+    """Provide the shared analytics service."""
+
+    return analytics_service
 
 
 AnalyticsDependency = Annotated[
