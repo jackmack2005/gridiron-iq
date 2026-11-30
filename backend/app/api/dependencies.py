@@ -5,7 +5,14 @@ from typing import Annotated
 from fastapi import Depends, Query
 
 from app.schemas.analytics import ScoringFormat
-from app.services.analytics_service import AnalyticsService
+
+from app.services.analytics_service import (
+    AnalyticsService
+)
+
+from app.db.repositories.nfl_repository import (
+    load_stored_player_stats
+)
 
 
 today = date.today()
@@ -19,8 +26,12 @@ CURRENT_SEASON = (
 DEFAULT_SEASON = CURRENT_SEASON - 1
 
 
-# Shared service instance for this application process
-analytics_service = AnalyticsService()
+# Use PostgreSQL as the application's
+# primary source of NFL statistics.
+
+analytics_service = AnalyticsService(
+    data_loader=load_stored_player_stats
+)
 
 
 def get_analytics_service() -> AnalyticsService:
@@ -34,6 +45,7 @@ AnalyticsDependency = Annotated[
     Depends(get_analytics_service)
 ]
 
+
 SeasonQuery = Annotated[
     int,
     Query(
@@ -42,6 +54,7 @@ SeasonQuery = Annotated[
         description="NFL season to analyze"
     )
 ]
+
 
 ScoringQuery = Annotated[
     ScoringFormat,
