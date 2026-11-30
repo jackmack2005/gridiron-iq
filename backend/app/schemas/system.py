@@ -15,3 +15,17 @@ class ApplicationInfoResponse(BaseModel):
     api_version: str
     supported_positions: list[str]
     supported_scoring_formats: list[str]
+    
+class CacheLayerStats(BaseModel):
+    hits: int
+    misses: int
+    evictions: int
+    size: int
+    max_size: int
+    hit_rate: float
+
+
+class CacheStatisticsResponse(BaseModel):
+    raw_data: CacheLayerStats
+    scored_data: CacheLayerStats
+    analytics: CacheLayerStats
