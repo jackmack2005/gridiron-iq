@@ -1,8 +1,9 @@
 
-from app.services.nfl_data import (
-    load_player_stats,
-    get_player_stats
-)
+from time import perf_counter
+
+import polars as pl
+
+from app.services.nfl_data import load_player_stats
 
 from app.analytics.scoring import (
     calculate_fantasy_points,
@@ -11,111 +12,141 @@ from app.analytics.scoring import (
     FULL_PPR
 )
 
-from app.analytics.player_metrics import (
-    calculate_player_metrics
+from app.analytics.player_rankings import (
+    build_player_analytics,
+    rank_players,
+    compare_players
 )
 
 
+# Configuration
 SEASON = 2025
-PLAYER_NAME = "Jahmyr Gibbs"
 SCORING_FORMAT = HALF_PPR
 
+MIN_GAMES = 10
+POSITION = "WR"
+RANKING_METRIC = "consistency_score"
+LEADERBOARD_SIZE = 15
 
-def format_metric(
-    value: float | None,
-    suffix: str = ""
-) -> str:
-    """Format a metric for terminal display."""
-
-    if value is None:
-        return "N/A"
-
-    return f"{value:.2f}{suffix}"
+COMPARISON_PLAYERS = [
+    "Jaxon Smith-Njigba",
+    "Nico Collins",
+    "Amon-Ra St. Brown"
+]
 
 
 def main():
 
-    # Load NFL player statistics
+    pl.Config.set_tbl_rows(20)
+    pl.Config.set_tbl_cols(-1)
+    pl.Config.set_tbl_width_chars(180)
+    pl.Config.set_fmt_float("full")
+    pl.Config.set_float_precision(2)
+
+    # Load NFL statistics
     print(f"Loading NFL statistics for {SEASON}...")
 
     stats = load_player_stats(SEASON)
 
-    print(f"Loaded {stats.height:,} records.")
+    print(f"Loaded {stats.height:,} weekly records.")
 
-    # Retrieve selected player's statistics
-    player = get_player_stats(stats, PLAYER_NAME)
-
-    if player.is_empty():
-        print(f"No statistics found for {PLAYER_NAME}.")
-        return
-
-    # Calculate fantasy points
-    player = calculate_fantasy_points(
-        player,
+    # Calculate fantasy points for the entire dataset
+    stats = calculate_fantasy_points(
+        stats,
         SCORING_FORMAT
     )
 
-    # Calculate player performance analytics
-    metrics = calculate_player_metrics(player)
+    # Measure analytics processing time
+    start_time = perf_counter()
 
-    # Display weekly statistics
-    print("\n--- Weekly Performance ---")
+    analytics = build_player_analytics(stats)
+
+    elapsed = perf_counter() - start_time
 
     print(
-        player.select([
-            "player_display_name",
-            "week",
-            "opponent_team",
-            "calculated_fantasy_points"
+        f"\nGenerated analytics for "
+        f"{analytics.height:,} players."
+    )
+
+    print(
+        f"Analytics processing time: "
+        f"{elapsed:.4f} seconds."
+    )
+
+    # Generate positional rankings
+    rankings = rank_players(
+        analytics,
+        position=POSITION,
+        sort_by=RANKING_METRIC,
+        min_games=MIN_GAMES,
+        limit=LEADERBOARD_SIZE
+    )
+
+    print(
+        f"\n--- Top {LEADERBOARD_SIZE} "
+        f"{POSITION} Rankings ---"
+    )
+
+    print(f"Ranked by: {RANKING_METRIC}")
+    print(f"Minimum games: {MIN_GAMES}")
+
+    ranking_columns = list(dict.fromkeys([
+        "rank",
+        "player_name",
+        "position",
+        "games_recorded",
+        "total_points",
+        "points_per_game",
+        "floor",
+        "ceiling",
+        "consistency_score",
+        RANKING_METRIC
+    ]))
+
+    print(rankings.select(ranking_columns))
+
+    # Resolve player names to unique player IDs
+    comparison_ids = []
+
+    for name in COMPARISON_PLAYERS:
+
+        matches = analytics.filter(
+            pl.col("player_name").str.to_lowercase()
+            == name.strip().lower()
+        )
+
+        if matches.height != 1:
+            print(
+                f"\nUnable to uniquely identify: {name}"
+            )
+            return
+
+        comparison_ids.append(
+            matches["player_id"][0]
+        )
+
+    # Compare selected players
+    comparison = compare_players(
+        analytics,
+        comparison_ids
+    )
+
+    print("\n--- Player Comparison ---")
+
+    print(
+        comparison.select([
+            "player_name",
+            "position",
+            "games_recorded",
+            "total_points",
+            "points_per_game",
+            "last_3_average",
+            "floor",
+            "ceiling",
+            "boom_rate",
+            "bust_rate",
+            "consistency_score"
         ])
-    )
-
-    # Display player overview
-    print("\n--- Player Overview ---")
-    print(f"Player: {PLAYER_NAME}")
-    print(f"Season: {SEASON}")
-    print(f"Games Recorded: {metrics.games_recorded}")
-    print(f"Total Points: {metrics.total_points:.2f}")
-    print(f"Points Per Game: {metrics.points_per_game:.2f}")
-
-    # Display recent performance
-    print("\n--- Recent Performance ---")
-    print(f"Last 3 Average: {metrics.last_3_average:.2f}")
-    print(f"Last 5 Average: {metrics.last_5_average:.2f}")
-    print(
-        f"Performance Trend: "
-        f"{format_metric(metrics.performance_trend, '%')}"
-    )
-
-    # Display scoring distribution
-    print("\n--- Scoring Distribution ---")
-    print(f"Median: {metrics.median_points:.2f}")
-    print(f"Highest Score: {metrics.highest_score:.2f}")
-    print(f"Lowest Score: {metrics.lowest_score:.2f}")
-    print(f"Floor (20th Percentile): {metrics.floor:.2f}")
-    print(f"Ceiling (80th Percentile): {metrics.ceiling:.2f}")
-
-    # Display consistency analytics
-    print("\n--- Consistency Analytics ---")
-    print(f"Standard Deviation: {metrics.standard_deviation:.2f}")
-
-    cv_percent = (
-        metrics.coefficient_of_variation * 100
-        if metrics.coefficient_of_variation is not None
-        else None
-    )
-
-    print(
-        f"Coefficient of Variation: "
-        f"{format_metric(cv_percent, '%')}"
-    )
-
-    print(f"Boom Rate: {metrics.boom_rate:.2f}%")
-    print(f"Bust Rate: {metrics.bust_rate:.2f}%")
-
-    print(
-        f"Consistency Score: "
-        f"{format_metric(metrics.consistency_score, ' / 100')}"
     )
 
 
