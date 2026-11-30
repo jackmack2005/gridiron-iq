@@ -1,8 +1,14 @@
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from app.api.v1.router import api_router
 from app.schemas.system import HealthResponse
+
+from app.services.analytics_service import (
+    PlayerNotFoundError,
+    SeasonDataUnavailableError
+)
 
 
 app = FastAPI(
@@ -16,11 +22,30 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(PlayerNotFoundError)
+async def player_not_found_handler(
+    request: Request,
+    exc: PlayerNotFoundError
+):
+    return JSONResponse(
+        status_code=404,
+        content={"detail": str(exc)}
+    )
+
+
+@app.exception_handler(SeasonDataUnavailableError)
+async def season_unavailable_handler(
+    request: Request,
+    exc: SeasonDataUnavailableError
+):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": str(exc)}
+    )
+
+
 @app.get("/", tags=["System"])
 def root() -> dict[str, str]:
-    """
-    Return a welcome message and API documentation links.
-    """
 
     return {
         "message": "Welcome to the GridironIQ API",
@@ -36,9 +61,6 @@ def root() -> dict[str, str]:
     tags=["System"]
 )
 def health_check() -> HealthResponse:
-    """
-    Verify that the API server is running.
-    """
 
     return HealthResponse(
         status="ok",
@@ -46,7 +68,6 @@ def health_check() -> HealthResponse:
     )
 
 
-# Register version 1 API endpoints
 app.include_router(
     api_router,
     prefix="/api/v1"
